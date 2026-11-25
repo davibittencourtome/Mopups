@@ -147,7 +147,7 @@ namespace Mopups.Platforms.iOS
 
             _willChangeFrameNotificationObserver = UIKeyboard.Notifications.ObserveWillShow((sender, args) =>
             {
-                KeyboardBounds = args.FrameBegin;
+                KeyboardBounds = WithoutFloatingAccessory(args.FrameBegin);
                 ViewDidLayoutSubviews();
             });
 
@@ -173,6 +173,41 @@ namespace Mopups.Platforms.iOS
                     ViewDidLayoutSubviews();
                 }
             });
+        }
+
+        // iOS 26+ (Liquid Glass): the input accessory above the keyboard (MAUI's "Done" accessory, a UIToolbar) lost its
+        // background and only its button floats, but its height is still part of the keyboard frame. Padding the popup by
+        // the full frame left an empty gap between the popup and the keys. Below iOS 26 the accessory is an opaque bar,
+        // and the frame is used as is.
+        CGRect WithoutFloatingAccessory(CGRect keyboard)
+        {
+            if (!OperatingSystem.IsIOSVersionAtLeast(26))
+                return keyboard;
+
+            var accessory = FindFirstResponder(View)?.InputAccessoryView;
+            if (accessory == null || (accessory.AccessibilityIdentifier != "DoneAccessory" && accessory is not UIToolbar))
+                return keyboard;
+
+            var height = accessory.Frame.Height;
+            if (height <= 0 || height >= keyboard.Height)
+                return keyboard;
+
+            return new CGRect(keyboard.X, keyboard.Y + height, keyboard.Width, keyboard.Height - height);
+
+            static UIView? FindFirstResponder(UIView? view)
+            {
+                if (view == null)
+                    return null;
+                if (view.IsFirstResponder)
+                    return view;
+                foreach (var subview in view.Subviews)
+                {
+                    var found = FindFirstResponder(subview);
+                    if (found != null)
+                        return found;
+                }
+                return null;
+            }
         }
 
         public override void ViewWillDisappear(bool animated)
