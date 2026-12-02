@@ -62,10 +62,18 @@ public class AndroidMopups : IPopupPlatform
         {
             HandleAccessibility(false, page.DisableAndroidAccessibilityHandling, page);
 
+            var nativeView = renderer.PlatformView as Android.Views.View;
+
             foreach (var decoreView in DecoreViews)
             {
-                decoreView?.RemoveView(renderer.PlatformView as Android.Views.View);
+                decoreView?.RemoveView(nativeView);
             }
+
+            // The popup may sit in a window the lookup above didn't return (it was added while another activity was
+            // current). Left there, the view outlives DisconnectHandler as an empty full-screen layer that takes every
+            // touch, so it is always taken off its actual parent.
+            (nativeView?.Parent as ViewGroup)?.RemoveView(nativeView);
+
             renderer.DisconnectHandler(); //?? no clue if works
             page.Parent?.RemoveLogicalChild(page);
 
@@ -76,7 +84,9 @@ public class AndroidMopups : IPopupPlatform
     }
 
     //! important keeps reference to pages that accessibility has applied to. This is so accessibility can be removed properly when popup is removed. #https://github.com/LuckyDucko/Mopups/issues/93
-    readonly Dictionary<Type, List<Android.Views.View>> accessibilityStates = new();
+    // Keyed by popup instance, not by type: two popups of the same type can be up at once (issue #179), and each one
+    // restores the views it hid.
+    readonly Dictionary<PopupPage, List<Android.Views.View>> accessibilityStates = new();
     void HandleAccessibility(bool showPopup, bool disableAccessibilityHandling, PopupPage popup)
     {
         if(disableAccessibilityHandling)
@@ -132,19 +142,19 @@ public class AndroidMopups : IPopupPlatform
                 }
             }
             
-            accessibilityStates.Add(popup.GetType(), views);
+            accessibilityStates[popup] = views;
         }
 
-        if(accessibilityStates.ContainsKey(popup.GetType()))
+        if(accessibilityStates.TryGetValue(popup, out var hiddenViews))
         {
-            foreach(var view in accessibilityStates[popup.GetType()])
+            foreach(var view in hiddenViews)
             {
                 ProcessView(showPopup, view);
             }
 
             if(!showPopup)
             {
-                accessibilityStates.Remove(popup.GetType());
+                accessibilityStates.Remove(popup);
             }
         }
 
@@ -178,9 +188,24 @@ public class AndroidMopups : IPopupPlatform
         return tcs.Task;
     }
     
+    // The activity that hosts the popups. Platform.CurrentActivity is the app activity that resumed last, and right
+    // after a system picker (FilePicker, MediaPicker, camera) it is still MAUI's IntermediateActivity, which isn't a
+    // ComponentActivity: popups were then neither added to the screen (issues #124 and #162) nor taken off it. In that
+    // case the app window's activity is used.
+    static ComponentActivity? HostActivity()
+    {
+        if (Platform.CurrentActivity is ComponentActivity currentActivity)
+        {
+            return currentActivity;
+        }
+
+        var windows = IPlatformApplication.Current?.Application?.Windows;
+        return windows is { Count: > 0 } ? windows[0].Handler?.PlatformView as ComponentActivity : null;
+    }
+
     static FrameLayout? GetTopFragmentDecorView()
     {
-        if (Platform.CurrentActivity is not ComponentActivity componentActivity)
+        if (HostActivity() is not ComponentActivity componentActivity)
         {
             return null;
         }
@@ -189,7 +214,7 @@ public class AndroidMopups : IPopupPlatform
         
         if (fragments is null || !fragments.Any())
         {
-            return Platform.CurrentActivity?.Window?.DecorView as FrameLayout;;
+            return componentActivity.Window?.DecorView as FrameLayout;
         }
 
         var topFragment = fragments[^1];
@@ -205,7 +230,7 @@ public class AndroidMopups : IPopupPlatform
     static IList<FrameLayout?> GetAllFragmentDecorViews()
     {
         IList<FrameLayout?> decoreViews = new List<FrameLayout?>();
-        if (Platform.CurrentActivity is not ComponentActivity componentActivity)
+        if (HostActivity() is not ComponentActivity componentActivity)
         {
             return decoreViews;
         }
@@ -214,7 +239,7 @@ public class AndroidMopups : IPopupPlatform
 
         if (fragments is null || !fragments.Any())
         {
-            decoreViews.Add(Platform.CurrentActivity?.Window?.DecorView as FrameLayout);
+            decoreViews.Add(componentActivity.Window?.DecorView as FrameLayout);
             return decoreViews;
         }
 
