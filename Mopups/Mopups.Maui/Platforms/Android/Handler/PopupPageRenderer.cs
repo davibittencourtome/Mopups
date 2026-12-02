@@ -56,8 +56,10 @@ public class PopupPageRenderer : ContentViewGroup
     {
         try
         {
-            var activity = Platform.CurrentActivity;
-            var decoreView = activity?.Window?.DecorView;
+            // Measured against this view's own window, not Platform.CurrentActivity's: right after a system picker the
+            // current activity is still MAUI's IntermediateActivity, whose window isn't the one this popup is in.
+            var decoreView = RootView;
+            var activity = Context as global::Android.App.Activity ?? Platform.CurrentActivity;
 
             Thickness systemPadding;
             var keyboardOffset = 0d;
@@ -134,8 +136,8 @@ public class PopupPageRenderer : ContentViewGroup
 
     protected override void OnAttachedToWindow()
     {
-        var activity = Platform.CurrentActivity;
-        var decoreView = activity?.Window?.DecorView;
+        // This view's own window (see OnLayout).
+        var decoreView = RootView;
         //activity?.Window?.SetSoftInputMode(SoftInput.AdjustResize);
         if (decoreView != null)
             Context?.HideKeyboard(decoreView);

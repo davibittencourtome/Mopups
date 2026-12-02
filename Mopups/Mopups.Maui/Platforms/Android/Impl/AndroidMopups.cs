@@ -142,7 +142,9 @@ public class AndroidMopups : IPopupPlatform
                 }
             }
             
-            accessibilityStates[popup] = views;
+            // The same instance pushed again before it was removed must not replace the views its first push hid:
+            // they would never be restored (no focus and no screen reader on the page below).
+            accessibilityStates.TryAdd(popup, views);
         }
 
         if(accessibilityStates.TryGetValue(popup, out var hiddenViews))
@@ -181,6 +183,13 @@ public class AndroidMopups : IPopupPlatform
             return Task.FromResult(true);
         }
 
+        // A view outside any window never runs its Post, and a push or removal awaiting it would wait forever (with
+        // a removal shared by every later caller). Nothing is left to wait for in that case.
+        if(!nativeView.IsAttachedToWindow)
+        {
+            return Task.FromResult(true);
+        }
+
         var tcs = new TaskCompletionSource<bool>();
 
         nativeView.Post(() => tcs.SetResult(true));
@@ -188,7 +197,7 @@ public class AndroidMopups : IPopupPlatform
         return tcs.Task;
     }
     
-    // The activity that hosts the popups. Platform.CurrentActivity is the app activity that resumed last, and right
+    // The activity that hosts the popups. Platform.CurrentActivity is the app activity MAUI's tracker saw last, and right
     // after a system picker (FilePicker, MediaPicker, camera) it is still MAUI's IntermediateActivity, which isn't a
     // ComponentActivity: popups were then neither added to the screen (issues #124 and #162) nor taken off it. In that
     // case the app window's activity is used.
